@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: yt-jukebox-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jukebox
+      POSTGRES_PASSWORD: jukebox
+      POSTGRES_DB: yt_jukebox
+    ports:
+      - '5433:5432'
+    volumes:
+      - yt-jukebox-postgres-data:/var/lib/postgresql/data
+
+volumes:
+  yt-jukebox-postgres-data:
