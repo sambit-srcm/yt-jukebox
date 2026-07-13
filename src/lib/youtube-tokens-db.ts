@@ -1,5 +1,7 @@
-import { doc, setDoc, getDoc, deleteDoc, Firestore, updateDoc } from 'firebase/firestore';
-import { ensureFirebaseUser } from './youtube';
+import 'server-only';
+import { eq } from 'drizzle-orm';
+import { db } from '@/db';
+import { youtubeAuth } from '@/db/schema';
 
 export interface YouTubeTokens {
   accessToken: string;
@@ -10,121 +12,84 @@ export interface YouTubeTokens {
   lastUpdated: number;
 }
 
-/**
- * Get stored YouTube tokens for the current user
- */
-export async function getYouTubeTokens(firestore: Firestore): Promise<YouTubeTokens | null> {
-  try {
-    const user = ensureFirebaseUser();
-    const tokensRef = doc(firestore, 'users', user.uid, 'auth', 'youtube');
-    const tokensDoc = await getDoc(tokensRef);
-    
-    if (tokensDoc.exists()) {
-      const tokens = tokensDoc.data() as YouTubeTokens;
-      console.log('YouTube tokens found in Firestore');
-      console.log('- Access token exists:', !!tokens.accessToken);
-      console.log('- Refresh token exists:', !!tokens.refreshToken);
-      console.log('- Expires at:', new Date(tokens.expiryDate).toISOString());
-      console.log('- Is expired:', tokens.expiryDate < Date.now());
-      return tokens;
-    }
-    
-    console.log('No YouTube tokens found in Firestore');
-    return null;
-  } catch (error) {
-    console.error('Failed to get YouTube tokens:', error);
-    return null;
-  }
+export async function getYouTubeTokens(userId: number): Promise<YouTubeTokens | null> {
+  const [row] = await db.select().from(youtubeAuth).where(eq(youtubeAuth.userId, userId));
+  return row ?? null;
 }
 
-/**
- * Save YouTube tokens to Firestore
- */
 export async function saveYouTubeTokens(
-  firestore: Firestore,
-  tokens: {
-    accessToken: string;
-    refreshToken: string;
-    expiresIn: number;
-    scope?: string;
-    tokenType?: string;
-  }
+  userId: number,
+  tokens: { accessToken: string; refreshToken: string; expiresIn: number; scope?: string; tokenType?: string }
 ): Promise<void> {
-  try {
-    const user = ensureFirebaseUser();
-    const tokensRef = doc(firestore, 'users', user.uid, 'auth', 'youtube');
-    
-    const youtubeTokens: YouTubeTokens = {
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-      expiryDate: Date.now() + (tokens.expiresIn * 1000),
-      scope: tokens.scope || '',
-      tokenType: tokens.tokenType || 'Bearer',
-      lastUpdated: Date.now(),
-    };
-    
-    await setDoc(tokensRef, youtubeTokens);
-    console.log(`Saved YouTube tokens for user ${user.uid} to Firestore`);
-    console.log('- Tokens will expire at:', new Date(youtubeTokens.expiryDate).toISOString());
-  } catch (error) {
-    console.error('Failed to save YouTube tokens:', error);
-    throw error;
-  }
+  const values = {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiryDate: Date.now() + tokens.expiresIn * 1000,
+    scope: tokens.scope || '',
+    tokenType: tokens.tokenType || 'Bearer',
+    lastUpdated: Date.now(),
+  };
+
+  await db
+    .insert(youtubeAuth)
+    .values({ userId, ...values })
+    .onConflictDoUpdate({ target: youtubeAuth.userId, set: values });
 }
 
-/**
- * Update access token after refresh
- */
 export async function updateAccessToken(
-  firestore: Firestore,
+  userId: number,
   accessToken: string,
-  expiresIn: number
+  expiresIn: number,
+  // Google usually omits refresh_token on refresh, but rotates it in some cases.
+  // Persist the new one when present, otherwise keep the stored one.
+  refreshToken?: string
 ): Promise<void> {
-  try {
-    const user = ensureFirebaseUser();
-    const tokensRef = doc(firestore, 'users', user.uid, 'auth', 'youtube');
-    
-    await updateDoc(tokensRef, {
+  await db
+    .update(youtubeAuth)
+    .set({
       accessToken,
-      expiryDate: Date.now() + (expiresIn * 1000),
+      expiryDate: Date.now() + expiresIn * 1000,
       lastUpdated: Date.now(),
-    });
-    
-    console.log(`Updated access token for user ${user.uid}`);
-  } catch (error) {
-    console.error('Failed to update access token:', error);
-    throw error;
-  }
+      ...(refreshToken ? { refreshToken } : {}),
+    })
+    .where(eq(youtubeAuth.userId, userId));
 }
 
-/**
- * Check if access token is expired or expiring soon
- */
 export function isTokenExpired(tokens: YouTubeTokens, bufferMinutes: number = 5): boolean {
   const bufferMs = bufferMinutes * 60 * 1000;
   return tokens.expiryDate - bufferMs < Date.now();
 }
 
 /**
- * Refresh the access token using refresh token
+ * Refresh the stored access token. Returns null on any failure (missing
+ * credentials, network error, rejected refresh token) rather than throwing —
+ * callers run inside server components and API routes where an unhandled
+ * rejection would surface as a 500 instead of a "not connected" state.
  */
-export async function refreshAccessToken(firestore: Firestore): Promise<string | null> {
+export async function refreshAccessToken(userId: number): Promise<string | null> {
   try {
-    const tokens = await getYouTubeTokens(firestore);
+    const tokens = await getYouTubeTokens(userId);
     if (!tokens || !tokens.refreshToken) {
-      console.log('No refresh token available');
+      console.log('No refresh token available for user:', userId);
+      return null;
+    }
+
+    const YOUTUBE_CLIENT_ID = process.env.NEXT_PUBLIC_YOUTUBE_CLIENT_ID;
+    const YOUTUBE_CLIENT_SECRET = process.env.YOUTUBE_CLIENT_SECRET;
+    if (!YOUTUBE_CLIENT_ID || !YOUTUBE_CLIENT_SECRET) {
+      console.error('YouTube OAuth credentials not configured');
       return null;
     }
 
     console.log('Refreshing access token...');
-    
-    const response = await fetch('/api/youtube/refresh-token', {
+    const response = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        refreshToken: tokens.refreshToken,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: YOUTUBE_CLIENT_ID,
+        client_secret: YOUTUBE_CLIENT_SECRET,
+        refresh_token: tokens.refreshToken,
+        grant_type: 'refresh_token',
       }),
     });
 
@@ -134,12 +99,9 @@ export async function refreshAccessToken(firestore: Firestore): Promise<string |
     }
 
     const data = await response.json();
-    
-    // Update the access token in Firestore
-    await updateAccessToken(firestore, data.accessToken, data.expiresIn);
-    
+    await updateAccessToken(userId, data.access_token, data.expires_in, data.refresh_token);
     console.log('Access token refreshed successfully');
-    return data.accessToken;
+    return data.access_token;
   } catch (error) {
     console.error('Failed to refresh access token:', error);
     return null;
@@ -147,19 +109,17 @@ export async function refreshAccessToken(firestore: Firestore): Promise<string |
 }
 
 /**
- * Get valid access token (refresh if expired)
+ * Get a usable access token for a host, refreshing if needed.
+ * Never throws — returns null when no valid token can be obtained.
  */
-export async function getValidAccessToken(firestore: Firestore): Promise<string | null> {
+export async function getValidAccessToken(userId: number): Promise<string | null> {
   try {
-    const tokens = await getYouTubeTokens(firestore);
-    if (!tokens) {
-      return null;
-    }
+    const tokens = await getYouTubeTokens(userId);
+    if (!tokens) return null;
 
-    // Check if token is expired or expiring soon
     if (isTokenExpired(tokens)) {
       console.log('Access token expired, refreshing...');
-      return await refreshAccessToken(firestore);
+      return await refreshAccessToken(userId);
     }
 
     return tokens.accessToken;
@@ -169,17 +129,7 @@ export async function getValidAccessToken(firestore: Firestore): Promise<string 
   }
 }
 
-/**
- * Clear YouTube tokens from Firestore
- */
-export async function clearYouTubeTokens(firestore: Firestore): Promise<void> {
-  try {
-    const user = ensureFirebaseUser();
-    const tokensRef = doc(firestore, 'users', user.uid, 'auth', 'youtube');
-    await deleteDoc(tokensRef);
-    console.log(`Cleared YouTube tokens for user ${user.uid}`);
-  } catch (error) {
-    console.error('Failed to clear YouTube tokens:', error);
-    throw error;
-  }
+export async function clearYouTubeTokens(userId: number): Promise<void> {
+  await db.delete(youtubeAuth).where(eq(youtubeAuth.userId, userId));
+  console.log(`Cleared YouTube tokens for user ${userId}`);
 }
