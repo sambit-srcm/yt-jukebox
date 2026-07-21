@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getJukeboxStatusWithValidToken } from '@/lib/youtube-token-refresh';
+import { getJukeboxStatusWithValidToken } from '@/lib/youtube-server';
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,11 +12,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log('Add to Playlist Guest API: Adding video for guest');
-    console.log('- Video ID:', videoId);
-    console.log('- Video Title:', videoTitle);
-
-    // Get jukebox status with automatically refreshed token
     const jukeboxStatus = await getJukeboxStatusWithValidToken();
     
     if (!jukeboxStatus || !jukeboxStatus.isActive) {
@@ -41,11 +36,7 @@ export async function POST(request: NextRequest) {
     }
     
     const { selectedPlaylistId: playlistId, accessToken } = jukeboxStatus;
-    
-    console.log('- Playlist ID:', playlistId);
-    console.log('- Valid Access Token obtained:', !!accessToken);
 
-    // Add to YouTube playlist using host's access token
     const response = await fetch(
       'https://www.googleapis.com/youtube/v3/playlistItems?part=snippet',
       {
@@ -66,11 +57,9 @@ export async function POST(request: NextRequest) {
       }
     );
 
-    console.log('- YouTube API response status:', response.status);
-
     if (!response.ok) {
       const error = await response.json();
-      console.error('- YouTube API error:', error);
+      console.error('Failed to add to YouTube playlist:', error);
       return NextResponse.json(
         { 
           error: 'Failed to add to YouTube playlist',
@@ -81,8 +70,6 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await response.json();
-    console.log('- Successfully added to YouTube playlist');
-
     return NextResponse.json({
       success: true,
       message: `Successfully added "${videoTitle}" to YouTube playlist`,
