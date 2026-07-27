@@ -4,6 +4,11 @@ import { SearchComponent } from '@/components/SearchComponent';
 import { JukeboxStatusChecker } from '@/components/JukeboxStatusChecker';
 import { getPlaylist } from '@/lib/youtube-server';
 
+// This reads live jukebox/queue state on every request — it must never be
+// statically prerendered at build time, or guests would see a frozen
+// snapshot from whenever the app was last deployed.
+export const dynamic = 'force-dynamic';
+
 export default async function Home() {
   const playlist = await getPlaylist();
 
