@@ -51,9 +51,10 @@ export function Playlist({ initialPlaylist }: { initialPlaylist: Video[] }) {
             <Music4 className="h-4 w-4 sm:h-5 sm:w-5 md:h-6 md:w-6 flex-shrink-0" />
             <span className="truncate">Current Queue</span>
           </CardTitle>
-          <Button 
-            variant="ghost" 
+          <Button
+            variant="ghost"
             size="sm"
+            aria-label="Refresh queue"
             onClick={refreshPlaylist}
             disabled={isRefreshing}
             className="h-7 w-7 sm:h-8 sm:w-8 p-0 flex-shrink-0"

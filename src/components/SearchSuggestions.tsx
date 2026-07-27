@@ -26,8 +26,6 @@ export function SearchSuggestions({ query, onSelect, onClose, isVisible }: Searc
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  console.log('SearchSuggestions: Rendered with isVisible:', isVisible, 'query:', query);
-
   useEffect(() => {
     if (!query || query.length < 2) {
       setSuggestions([]);
@@ -35,21 +33,14 @@ export function SearchSuggestions({ query, onSelect, onClose, isVisible }: Searc
     }
 
     const searchSuggestions = async () => {
-      console.log('SearchSuggestions: Starting search for:', query);
       setIsLoading(true);
       try {
-        // Get access token from the in-memory database (same as used by other functions)
-        // We need to import the db and check if host is authenticated
         const response = await fetch(`/api/youtube/search?q=${encodeURIComponent(query)}&maxResults=8`);
-        
-        console.log('SearchSuggestions: Response status:', response.status);
         const data = await response.json();
-        console.log('SearchSuggestions: Response data:', data);
-        
         setSuggestions(data.videos || []);
         setSelectedIndex(-1);
       } catch (error) {
-        console.error('SearchSuggestions: Failed to fetch search suggestions:', error);
+        console.error('Failed to fetch search suggestions:', error);
         setSuggestions([]);
       } finally {
         setIsLoading(false);
@@ -133,18 +124,12 @@ export function SearchSuggestions({ query, onSelect, onClose, isVisible }: Searc
   }
 
   return (
-    <div 
+    <div
       ref={containerRef}
       className="absolute top-full left-0 right-0 z-[100] mt-1 bg-background border border-border rounded-lg shadow-2xl max-h-64 sm:max-h-80 overflow-y-auto w-full"
     >
-      {isLoading ? (
-        <div className="flex items-center justify-center p-3 sm:p-4">
-          <div className="animate-spin rounded-full h-5 w-5 sm:h-6 sm:w-6 border-b-2 border-primary"></div>
-          <span className="ml-2 text-xs sm:text-sm text-muted-foreground">Searching...</span>
-        </div>
-      ) : (
-        <div className="py-1 sm:py-2">
-          {suggestions.map((video, index) => (
+      <div className="py-1 sm:py-2">
+        {suggestions.map((video, index) => (
             <button
               key={video.id}
               onClick={() => handleSelect(video)}
@@ -178,9 +163,8 @@ export function SearchSuggestions({ query, onSelect, onClose, isVisible }: Searc
               <Search className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground flex-shrink-0" />
             </button>
           ))}
-        </div>
-      )}
-      
+      </div>
+
       {suggestions.length > 0 && (
         <div className="hidden sm:flex border-t border-border px-3 py-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">

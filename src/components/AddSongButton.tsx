@@ -1,9 +1,8 @@
 'use client';
 
-import { useTransition, useState, useEffect } from 'react';
+import { useTransition, useState } from 'react';
 import { Check, Loader2, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { addSongToPlaylistAction } from '@/lib/actions';
 import type { Video } from '@/lib/definitions';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
@@ -11,34 +10,39 @@ import { cn } from '@/lib/utils';
 type ButtonState = 'idle' | 'pending' | 'success' | 'error';
 
 export function AddSongButton({ video }: { video: Video }) {
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
   const { toast } = useToast();
   const [state, setState] = useState<ButtonState>('idle');
 
-  useEffect(() => {
-    if (!isPending) return;
-    setState('pending');
-  }, [isPending]);
-
   const handleClick = () => {
+    setState('pending');
     startTransition(async () => {
-      const result = await addSongToPlaylistAction(video);
-      if (result?.error) {
+      try {
+        const res = await fetch('/api/youtube/add-to-playlist-guest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoId: video.id, videoTitle: video.title }),
+        });
+        const result = await res.json();
+        if (!res.ok || result.error) {
+          toast({
+            variant: 'destructive',
+            title: 'Uh oh! Something went wrong.',
+            description: result.error || 'Failed to add song',
+          });
+          setState('error');
+        } else {
+          setState('success');
+          window.dispatchEvent(new CustomEvent('songAdded', { detail: { video } }));
+        }
+      } catch (err: any) {
         toast({
           variant: 'destructive',
           title: 'Uh oh! Something went wrong.',
-          description: result.error,
+          description: err.message || 'Network error',
         });
         setState('error');
-      } else {
-        setState('success');
-        
-        // Dispatch custom event to trigger playlist refresh
-        window.dispatchEvent(new CustomEvent('songAdded', { 
-          detail: { video } 
-        }));
       }
-
       setTimeout(() => setState('idle'), 2000);
     });
   };
@@ -54,7 +58,7 @@ export function AddSongButton({ video }: { video: Video }) {
     <Button
       size="sm"
       onClick={handleClick}
-      disabled={state === 'pending' || state === 'success'}
+      disabled={state === 'pending' || state === 'success' || state === 'error'}
       className={cn(
         "transition-all w-full sm:w-auto min-h-[36px] sm:min-h-[40px] text-xs sm:text-sm touch-manipulation px-3 sm:px-4",
         state === 'success' && 'bg-green-500 hover:bg-green-600',
