@@ -21,7 +21,7 @@ The YouTube authentication has been updated to use **real Google OAuth** when cr
 ### YouTube API Credentials (From env.template):
 ```
 Client ID: 616808741361-4n7lcbbnjrq5jdannk1840s1jjqj4rpp.apps.googleusercontent.com
-Client Secret: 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
+Client Secret: <your-client-secret>
 Redirect URI: http://localhost:9002/host
 ```
 
@@ -46,7 +46,7 @@ Copy-Item env.template .env.local
 Your `.env.local` should have:
 ```env
 NEXT_PUBLIC_YOUTUBE_CLIENT_ID=616808741361-4n7lcbbnjrq5jdannk1840s1jjqj4rpp.apps.googleusercontent.com
-YOUTUBE_CLIENT_SECRET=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
+YOUTUBE_CLIENT_SECRET=<your-client-secret>
 NEXT_PUBLIC_YOUTUBE_REDIRECT_URI=http://localhost:9002/host
 ```
 
