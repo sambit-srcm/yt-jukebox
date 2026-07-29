@@ -1,64 +1,56 @@
 # TubeQueue Documentation
 
-Welcome to the TubeQueue documentation! This folder contains all technical documentation for the YouTube Jukebox application.
+Technical documentation for the YouTube Jukebox application.
+
+> **Architecture note:** TubeQueue originally ran on Firebase (Firestore + Firebase
+> Auth). It now uses **Postgres via Drizzle ORM** with a custom cookie-session
+> auth system. Anything referring to Firestore is out of date — see
+> [TOKEN_SECURITY.md](./TOKEN_SECURITY.md) and the [ARCHITECTURE.md](./ARCHITECTURE.md) for the
+> current design.
 
 ## 📚 Documentation Index
 
 ### Getting Started
-- **[ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md)** - Complete guide for setting up environment variables
-- **[setup-youtube-api.md](./setup-youtube-api.md)** - Quick guide to enable YouTube API integration
+- **[ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md)** — database setup and environment variables
+- **[setup-youtube-api.md](./setup-youtube-api.md)** — enabling real YouTube search
 
 ### Architecture & Security
-- **[TOKEN_SECURITY.md](./TOKEN_SECURITY.md)** - Detailed explanation of the secure token refresh system
-- **[CHANGES_SUMMARY.md](./CHANGES_SUMMARY.md)** - Summary of token security refactor changes
-- **[blueprint.md](./blueprint.md)** - Original project blueprint and design guidelines
+- **[TOKEN_SECURITY.md](./TOKEN_SECURITY.md)** — how host OAuth tokens are kept away from guests, session security, and the OAuth CSRF check
+- **[blueprint.md](./blueprint.md)** — original project design sketch (historical)
 
-### Authentication & Authorization
-- **[YOUTUBE_AUTH_STATUS.md](./YOUTUBE_AUTH_STATUS.md)** - YouTube OAuth implementation details
-- **[DEPLOY_RULES.md](./DEPLOY_RULES.md)** - How to deploy Firestore security rules
-
-### Backend Reference
-- **[backend.json](./backend.json)** - Backend API schema and structure
+### Authentication
+- **[YOUTUBE_AUTH_STATUS.md](./YOUTUBE_AUTH_STATUS.md)** — YouTube OAuth implementation details
 
 ---
 
 ## 🎯 Quick Links by Task
 
 ### "I want to set up the project"
-1. Start with [ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md)
-2. Follow [setup-youtube-api.md](./setup-youtube-api.md) for YouTube integration
-3. Deploy security rules using [DEPLOY_RULES.md](./DEPLOY_RULES.md)
+1. Start the database and configure env vars: [ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md)
+2. Enable real YouTube search: [setup-youtube-api.md](./setup-youtube-api.md)
+3. Create a host account via the "Create Account" tab at `/login`
 
 ### "I want to understand how authentication works"
-1. Read [YOUTUBE_AUTH_STATUS.md](./YOUTUBE_AUTH_STATUS.md) for OAuth flow
-2. Review [TOKEN_SECURITY.md](./TOKEN_SECURITY.md) for token management
-
-### "I want to see what changed recently"
-1. Check [CHANGES_SUMMARY.md](./CHANGES_SUMMARY.md) for recent updates
-2. Review [TOKEN_SECURITY.md](./TOKEN_SECURITY.md) for security improvements
+1. [TOKEN_SECURITY.md](./TOKEN_SECURITY.md) — session and token model
+2. [YOUTUBE_AUTH_STATUS.md](./YOUTUBE_AUTH_STATUS.md) — the OAuth flow
 
 ### "I want to understand the architecture"
-1. Start with [blueprint.md](./blueprint.md) for project overview
-2. Read [TOKEN_SECURITY.md](./TOKEN_SECURITY.md) for security architecture
-3. Check [backend.json](./backend.json) for API reference
-
----
-
-## 🔐 Security Documentation
-
-The most important security documentation:
-- **Token Management**: [TOKEN_SECURITY.md](./TOKEN_SECURITY.md)
-- **Firestore Rules**: [DEPLOY_RULES.md](./DEPLOY_RULES.md)
-- **OAuth Setup**: [YOUTUBE_AUTH_STATUS.md](./YOUTUBE_AUTH_STATUS.md)
+1. [ARCHITECTURE.md](./ARCHITECTURE.md) — current architecture overview
+2. [TOKEN_SECURITY.md](./TOKEN_SECURITY.md) — security model and data layout
+3. `src/db/schema.ts` — the actual database schema
 
 ---
 
 ## 🚀 Deployment
 
-For production deployment:
+`render.yaml` in the repo root is a Render Blueprint that provisions the web
+service and a Postgres database together, runs migrations during build, and
+expects the YouTube secrets to be set in the Render dashboard.
+
 1. Configure environment variables: [ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md)
-2. Deploy Firestore rules: [DEPLOY_RULES.md](./DEPLOY_RULES.md)
-3. Set up YouTube API: [setup-youtube-api.md](./setup-youtube-api.md)
+2. Set up YouTube API credentials: [setup-youtube-api.md](./setup-youtube-api.md)
+3. Add your deployed callback URL (`https://<your-app>/host`) to the authorized
+   redirect URIs in Google Cloud Console
 
 ---
 
@@ -70,4 +62,3 @@ When adding new documentation:
 3. Use clear, descriptive filenames
 4. Include code examples where applicable
 5. Keep documentation up-to-date with code changes
-

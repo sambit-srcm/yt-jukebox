@@ -4,25 +4,38 @@ This guide explains how to set up environment variables for the YouTube Jukebox 
 
 ## Quick Setup
 
-1. **Copy the template file:**
+1. **Start the database:**
+   ```bash
+   docker-compose up -d
+   ```
+
+2. **Copy the template file:**
    ```bash
    cp env.template .env.local
    ```
 
-2. **Edit `.env.local` with your actual values**
+3. **Apply migrations:**
+   ```bash
+   npm run db:migrate
+   ```
+
+4. **Edit `.env.local` with your actual values** (only `DATABASE_URL` is
+   required — the app runs in mock mode without YouTube credentials)
+
+5. **Create a host account** at `/login` using the "Create Account" tab.
+   There are no default/hardcoded credentials.
 
 ## Environment Variables Explained
 
-### Firebase Configuration
-These are already configured in `src/firebase/config.ts`, but you can override them:
+### Database (required)
 
 ```env
-NEXT_PUBLIC_FIREBASE_PROJECT_ID=your_firebase_project_id
-NEXT_PUBLIC_FIREBASE_APP_ID=your_firebase_app_id
-NEXT_PUBLIC_FIREBASE_API_KEY=your_firebase_api_key
-NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=your_project_id.firebaseapp.com
-NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
+DATABASE_URL=postgres://jukebox:jukebox@localhost:5433/yt_jukebox
 ```
+
+This default matches the Postgres service in `docker-compose.yml`. Point it at
+any Postgres instance you like. TLS is negotiated automatically (`ssl: 'prefer'`),
+so the same value shape works for local Docker and managed providers.
 
 ### YouTube API Configuration (Optional)
 For real YouTube integration instead of mock authentication:
@@ -57,20 +70,10 @@ NEXT_PUBLIC_APP_URL=http://localhost:9002
 NODE_ENV=development
 ```
 
-### Admin Credentials
-Default credentials for the admin login (you can change these):
-
-```env
-ADMIN_EMAIL=admin@jukebox.com
-ADMIN_PASSWORD=admin123
-```
-
-## Current Project Configuration
-
-The project is currently configured with these Firebase settings:
-- **Project ID:** `studio-8682155854-b49db`
-- **Auth Domain:** `studio-8682155854-b49db.firebaseapp.com`
-- **App ID:** `1:239720895221:web:c3fb8b1c1e9e933a7aabbc`
+### Host Accounts
+There are no credentials in environment variables. Host accounts are rows in
+the `users` table with bcrypt-hashed passwords — create one through the
+"Create Account" tab at `/login`.
 
 ## Development vs Production
 
@@ -94,10 +97,11 @@ The project is currently configured with these Firebase settings:
 
 ## Troubleshooting
 
-### Firebase Authentication Issues
-- Ensure Firebase project has Authentication enabled
-- Check that Google sign-in is enabled in Firebase Console
-- Verify API keys are correct
+### Database / Login Issues
+- Ensure the Postgres container is running (`docker ps`)
+- Confirm `DATABASE_URL` matches the port in `docker-compose.yml` (5433 by default)
+- Run `npm run db:migrate` if tables are missing
+- No account yet? Create one via the "Create Account" tab at `/login`
 
 ### YouTube API Issues
 - Ensure YouTube Data API v3 is enabled

@@ -2,238 +2,102 @@
 
 ## Problem Statement
 
-The previous implementation had critical security issues:
+A jukebox has two very different classes of user:
 
-1. **Access tokens stored in publicly readable Firestore documents** (`/jukebox/status`)
-2. **No automatic token refresh** - tokens expire after ~1 hour, breaking the jukebox
-3. **Security risk** - Anyone could read the access token from the public document
+- The **host**, who owns a YouTube account and a playlist.
+- **Guests**, who are anonymous and untrusted — anyone who scans the QR code.
 
-## New Architecture
+Guests need to add songs to the host's playlist, which requires the host's
+YouTube OAuth credentials. Those credentials must never be reachable by a
+guest, or anyone at the party could take full control of the host's YouTube
+account.
 
-### 🔐 Secure Token Storage
+## Design
 
-```
-Firestore Structure:
-├── /jukebox/status (PUBLIC READ)
-│   ├── isActive: boolean
-│   ├── selectedPlaylistId: string
-│   ├── hostUserId: string
-│   └── lastUpdated: timestamp
-│   ❌ NO TOKENS HERE
-│
-└── /users/{userId}/auth/youtube (PRIVATE - Admin SDK only)
-    ├── accessToken: string
-    ├── refreshToken: string
-    ├── expiryDate: number
-    └── lastRefreshed: timestamp
-```
+**Guests never receive, and can never read, a YouTube token.** Every call that
+needs one runs server-side.
 
-### ♻️ Automatic Token Refresh
+### Where things are stored
 
-**Server-Side Token Management** (`src/lib/youtube-token-refresh.ts`):
+All state lives in Postgres, accessed through Drizzle (`src/db/schema.ts`):
 
-```typescript
-// Automatically refreshes expired tokens
-getValidAccessTokenServer(userId)
-  ├── Check if token exists in /users/{userId}/auth/youtube
-  ├── If expired → Call Google OAuth refresh endpoint
-  ├── Update Firestore with new token
-  └── Return valid access token
-```
+| Table | Contents | Exposure |
+|---|---|---|
+| `users` | host email + bcrypt password hash | never sent to the client |
+| `sessions` | opaque session token, user, expiry | token only ever in an `httpOnly` cookie |
+| `youtube_auth` | access token, refresh token, expiry | **server-only, never serialized to any response** |
+| `playlist_settings` | the host's selected playlist | host-only |
+| `jukebox_status` | `isActive`, `selectedPlaylistId`, `hostUserId` | public — deliberately contains no secrets |
 
-**Key Features:**
-- 5-minute buffer before expiry
-- Automatic refresh using refresh token
-- Thread-safe (Firestore transactions)
-- Server-side only (uses Firebase Client SDK with server initialization)
+`jukebox_status` is the only table whose contents are exposed publicly (via
+`GET /api/jukebox/status`). It holds no tokens by design, so exposing it is
+safe.
 
-### 🔄 Guest Add Song Flow
+### Enforcement
 
-**Old Flow (Insecure):**
-```
-Guest → API → Read token from /jukebox/status → Use token → ❌ Exposed
-```
+Every module that touches tokens starts with `import 'server-only'`
+(`auth.ts`, `youtube.ts`, `youtube-tokens-db.ts`, `youtube-server.ts`,
+`playlist-db.ts`, `jukebox-status-db.ts`, `db/index.ts`). If any of these is
+ever imported into a client component, **the build fails** rather than silently
+shipping credentials to the browser. This is a structural guarantee, not a
+convention someone has to remember.
 
-**New Flow (Secure):**
-```
-Guest → API → getJukeboxStatusWithValidToken()
-              ├── Read public status (/jukebox/status)
-              ├── Get hostUserId
-              ├── getValidAccessTokenServer(hostUserId)
-              │   ├── Read from /users/{userId}/auth/youtube (Admin SDK)
-              │   ├── Check expiry
-              │   └── Auto-refresh if needed
-              └── Return valid token (server-side only)
-```
+### The guest add-song flow
 
-## Security Rules
+1. Guest POSTs `{ videoId, videoTitle }` to `/api/youtube/add-to-playlist-guest`.
+   Note what the guest does *not* send: no token, no playlist ID, no host ID.
+2. The route calls `getJukeboxStatusWithValidToken()` (`youtube-server.ts`),
+   which reads `jukebox_status` to find the active host, then loads that host's
+   token from `youtube_auth` and refreshes it if it's within 5 minutes of expiry.
+3. The server calls YouTube's `playlistItems.insert` with the host's token.
+4. The guest receives only a success flag or an error message.
 
-### Updated Firestore Rules (`firestore.rules`)
+Because the playlist and host are resolved server-side from `jukebox_status`, a
+guest cannot target an arbitrary playlist or a different host by tampering with
+the request body.
 
-```javascript
-// Public jukebox status (NO tokens)
-match /jukebox/status {
-  allow read: if true;  // Anyone can read basic status
-  allow write: if isSignedIn();  // Only authenticated users can write
-}
+## Token lifecycle
 
-// Private tokens (Server-side access only)
-// Note: Currently uses temporary open rules for testing
-// In production, use proper authentication
-match /users/{userId}/auth/{authProvider} {
-  allow get: if isSignedIn() && isOwner(userId);  // User can read their own
-  allow write: if isSignedIn() && isOwner(userId);
-}
-```
+- **Obtained**: `handleOAuthCallback()` exchanges the OAuth code for tokens and
+  writes them to `youtube_auth` (upsert, one row per host).
+- **Refreshed**: `getValidAccessToken()` checks expiry against a 5-minute buffer
+  and calls `refreshAccessToken()` when needed. If Google returns a rotated
+  `refresh_token`, it is persisted; otherwise the existing one is kept.
+- **Failure is non-fatal**: `getValidAccessToken()` and `refreshAccessToken()`
+  never throw. On any failure (network error, revoked grant, missing
+  credentials) they return `null`, and the UI degrades to "not connected"
+  instead of returning a 500.
+- **Cleared**: disconnecting or `logoutHost()` deletes the `youtube_auth` row,
+  clears playlist settings, and calls `deactivateJukeboxIfHost()` so a stale
+  `hostUserId` with no usable token can't linger and break guest requests.
 
-**Key Security Improvements:**
-- ✅ Tokens never exposed to clients
-- ✅ Guests can't read host tokens
-- ✅ Server-side only access (using Firebase server initialization)
-- ✅ Automatic token refresh prevents expiry issues
+## Host session security
 
-## Implementation Details
+- Passwords are hashed with bcrypt (cost 12). Plaintext is never stored.
+- Sessions are opaque 32-byte random tokens (`crypto.randomBytes`), stored in
+  Postgres and referenced by an `httpOnly`, `sameSite=lax` cookie that is
+  `Secure` in production. The cookie carries no user data — only a lookup key —
+  so it cannot be forged or decoded client-side.
+- Login errors are deliberately identical for "unknown email" and "wrong
+  password" so the form can't be used to enumerate accounts.
+- Expired sessions are rejected *and* deleted on access.
+- One active session per host: logging in elsewhere invalidates the previous
+  session.
 
-### 1. Token Refresh Logic
+## OAuth CSRF protection
 
-**File:** `src/lib/youtube-token-refresh.ts`
+The consent URL carries `state=<userId>`, and the callback **verifies it against
+the current session** before exchanging the code. Without this check, an
+attacker could hand the host a link containing their own authorization code and
+silently bind the attacker's YouTube account to the host's jukebox — sending
+every guest's song to a playlist the attacker controls. A mismatch aborts the
+exchange and shows an error.
 
-```typescript
-export async function getValidAccessTokenServer(userId: string): Promise<string | null> {
-  // Get token from Firestore (Server-side client SDK)
-  const { firestore } = initializeFirebaseServer();
-  const tokenRef = doc(firestore, 'users', userId, 'auth', 'youtube');
-  const tokenSnap = await getDoc(tokenRef);
-  
-  // Check if expired (5-min buffer)
-  if (tokenData.expiryDate > now + 5 * 60 * 1000) {
-    return tokenData.accessToken;  // Still valid
-  }
-  
-  // Refresh using refresh token
-  const newToken = await refreshAccessToken(tokenData.refreshToken);
-  
-  // Update Firestore
-  await tokenDoc.ref.update({
-    accessToken: newToken.accessToken,
-    expiryDate: newToken.expiryDate,
-  });
-  
-  return newToken.accessToken;
-}
-```
+## Known limitations
 
-### 2. Guest API Update
-
-**File:** `src/app/api/youtube/add-to-playlist-guest/route.ts`
-
-```typescript
-// OLD: const jukeboxStatus = await getJukeboxStatusServer();
-// NEW:
-const jukeboxStatus = await getJukeboxStatusWithValidToken();
-// ✅ Automatically refreshes token if needed
-// ✅ Never exposes token to client
-```
-
-### 3. Playlist Fetching Update
-
-**File:** `src/lib/youtube.ts`
-
-```typescript
-export async function getPlaylist(): Promise<Video[]> {
-  // Get status with auto-refreshed token
-  const status = await getJukeboxStatusWithValidToken();
-  
-  // Use valid token for YouTube API
-  const response = await fetch(youtubeApiUrl, {
-    headers: { 'Authorization': `Bearer ${status.accessToken}` }
-  });
-}
-```
-
-## Benefits
-
-### 🛡️ Security
-- **No token exposure** - Tokens never leave the server
-- **Firestore rules enforced** - Only Admin SDK can access tokens
-- **Audit trail** - `lastRefreshed` timestamp for debugging
-
-### 🔄 Reliability
-- **Auto-refresh** - No manual reconnection needed
-- **5-minute buffer** - Prevents race conditions
-- **Graceful failure** - Clear error messages if refresh fails
-
-### 🚀 Performance
-- **Token caching** - Only refreshes when needed
-- **Single refresh per request** - No redundant calls
-- **Optimistic updates** - Fast response times
-
-## Migration Notes
-
-### Breaking Changes
-1. **`JukeboxStatus` interface** no longer includes `accessToken` or `tokenExpiry`
-2. **`updateJukeboxStatus()`** function signature changed (removed token parameters)
-3. **Firestore rules** updated - old clients won't work
-
-### Migration Steps
-1. ✅ Update Firestore rules (`firestore.rules`)
-2. ✅ Deploy new backend code
-3. ✅ Host must reconnect YouTube (to store refresh token properly)
-4. ✅ Existing tokens will continue to work until expiry
-
-## Testing
-
-### Test Token Expiry
-```typescript
-// Manually set expiry to past
-await db.collection('users').doc(userId).collection('auth').doc('youtube').update({
-  expiryDate: Date.now() - 1000  // 1 second ago
-});
-
-// Next API call should auto-refresh
-const status = await getJukeboxStatusWithValidToken();
-// ✅ Should succeed with new token
-```
-
-### Test Refresh Failure
-```typescript
-// Set invalid refresh token
-await db.collection('users').doc(userId).collection('auth').doc('youtube').update({
-  refreshToken: 'invalid_token'
-});
-
-// Next API call should fail gracefully
-const status = await getJukeboxStatusWithValidToken();
-// ❌ Returns null with error logged
-```
-
-## Troubleshooting
-
-### "Unable to authenticate" error
-- **Cause:** Refresh token invalid or expired
-- **Solution:** Host must reconnect YouTube account in `/host` panel
-
-### Token refresh fails repeatedly
-- **Check:** YouTube OAuth credentials configured correctly
-- **Check:** `YOUTUBE_CLIENT_SECRET` environment variable set
-- **Check:** Firestore rules allow Admin SDK access
-
-### Guests can't add songs
-- **Check:** `/jukebox/status` document exists and `isActive: true`
-- **Check:** Host has valid tokens in `/users/{hostUserId}/auth/youtube`
-- **Check:** Firebase Admin SDK initialized properly
-
-## Future Improvements
-
-1. **Token rotation** - Rotate refresh tokens periodically
-2. **Rate limiting** - Prevent abuse of token refresh endpoint
-3. **Monitoring** - Alert when tokens fail to refresh
-4. **Multi-host support** - Multiple hosts with separate playlists
-5. **Backup tokens** - Fallback if primary refresh fails
-
-## References
-
-- [Google OAuth 2.0 Token Refresh](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
-- [Firebase Admin SDK](https://firebase.google.com/docs/admin/setup)
-- [Firestore Security Rules](https://firebase.google.com/docs/firestore/security/get-started)
-
+- **No rate limiting on login.** A determined attacker can brute-force the host
+  password. Acceptable for a LAN/party deployment; add rate limiting before
+  exposing this to the open internet with a weak password.
+- **Tokens are stored unencrypted at rest.** They are protected by database
+  access control, not by application-level encryption. Anyone with a database
+  dump has the host's YouTube tokens — so treat backups accordingly.

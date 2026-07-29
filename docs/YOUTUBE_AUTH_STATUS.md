@@ -157,7 +157,7 @@ Console will show:
 2. ✅ Client secret never exposed to client
 3. ✅ State parameter for CSRF protection
 4. ✅ Secure token storage
-5. ✅ **Tokens stored in Firestore with auto-refresh** (see `docs/TOKEN_SECURITY.md`)
+5. ✅ **Tokens stored in Postgres with auto-refresh** (see `docs/TOKEN_SECURITY.md`)
 
 ## 📝 **Notes**
 

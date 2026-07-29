@@ -1,0 +1,38 @@
+databases:
+  - name: yt-jukebox-db
+    plan: free
+    databaseName: yt_jukebox
+    user: jukebox
+
+services:
+  - type: web
+    name: yt-jukebox
+    runtime: node
+    plan: free
+    # --include=dev is required: NODE_ENV=production (set below, and needed at
+    # runtime for Secure session cookies) would otherwise make npm omit
+    # devDependencies, which include next's build toolchain (typescript,
+    # tailwindcss, postcss) and drizzle-kit for the migration step.
+    buildCommand: npm ci --include=dev && npm run db:migrate && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: yt-jukebox-db
+          property: connectionString
+      # Update these two if Render assigns a different subdomain than
+      # "yt-jukebox" (e.g. if the name is already taken).
+      - key: NEXT_PUBLIC_APP_URL
+        value: https://yt-jukebox.onrender.com
+      - key: NEXT_PUBLIC_YOUTUBE_REDIRECT_URI
+        value: https://yt-jukebox.onrender.com/host
+      # Secrets — set these manually in the Render dashboard after the
+      # blueprint deploy; they're intentionally not committed here.
+      - key: NEXT_PUBLIC_YOUTUBE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false

@@ -2,12 +2,16 @@
 
 ## Core Features:
 
-- Host Authentication: Authenticate the host's YouTube account via Google OAuth and store OAuth tokens in Firestore.
-- OAuth Callback Handling: Handle the YouTube OAuth token exchange process via Firebase Cloud Functions.
+> Note: this is the original design sketch. Storage has since moved from
+> Firestore to Postgres (Drizzle ORM) — see `TOKEN_SECURITY.md` and the
+> [ARCHITECTURE.md](./ARCHITECTURE.md) for the current architecture.
+
+- Host Authentication: Authenticate the host's YouTube account via Google OAuth and store OAuth tokens server-side in Postgres.
+- OAuth Callback Handling: Handle the YouTube OAuth token exchange server-side in the `/host` route.
 - Song Search: Enable users to search for songs using the YouTube Data API.
 - Playlist Addition: Allow users to add selected songs to a YouTube playlist linked to the host’s account.
 - QR Code Access: Provide a static QR code that directs users to the public-facing song request page.
-- Real-time Playlist Display (Optional): Use Firestore listeners to display the real-time playlist updates on the user interface.
+- Playlist Display: Poll the host's YouTube playlist to display the current queue on the user interface.
 
 ## Style Guidelines:
 
